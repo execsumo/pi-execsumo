@@ -9,6 +9,7 @@
     "extensions": [
       "./extensions/commands.ts",
       "./extensions/minimal-footer.ts",
+      "./extensions/claude-skills.ts",
       "./node_modules/pi-compact-tools/extensions/compact-tools.ts",
       "./node_modules/@estebanforge/pi-codegraph-enhanced/extensions/codegraph.ts",
       "./node_modules/@tintinweb/pi-subagents/src/index.ts",

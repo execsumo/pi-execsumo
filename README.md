@@ -6,6 +6,7 @@ Personal Pi extensions, kept in a Git repo so changes can be reviewed, committed
 
 - `extensions/commands.ts` — `/clear` and `/exit` aliases.
 - `extensions/minimal-footer.ts` — compact directory/model/usage/cost footer.
+- `extensions/claude-skills.ts` — loads `~/.claude/skills` and, for trusted projects, the working directory's `.claude/skills`.
 - `themes/catppuccin-quiet.json` — the package's custom TUI theme.
 
 ## Development
