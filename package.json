@@ -13,7 +13,6 @@
       "./extensions/model-picker.ts",
       "./node_modules/pi-compact-tools/extensions/compact-tools.ts",
       "./node_modules/@estebanforge/pi-codegraph-enhanced/extensions/codegraph.ts",
-      "./node_modules/@tintinweb/pi-subagents/src/index.ts",
       "./node_modules/@narumitw/pi-goal/dist/index.ts"
     ],
     "themes": [
@@ -23,12 +22,10 @@
   "dependencies": {
     "@estebanforge/pi-codegraph-enhanced": "1.0.6",
     "@narumitw/pi-goal": "0.54.8",
-    "@tintinweb/pi-subagents": "0.19.0",
-    "pi-compact-tools": "^0.13.2"
+    "pi-compact-tools": "latest"
   },
   "bundledDependencies": [
     "@estebanforge/pi-codegraph-enhanced",
-    "@tintinweb/pi-subagents",
     "@narumitw/pi-goal",
     "pi-compact-tools"
   ],
@@ -41,7 +38,6 @@
   },
   "bundleDependencies": [
     "@estebanforge/pi-codegraph-enhanced",
-    "@tintinweb/pi-subagents",
     "@narumitw/pi-goal",
     "pi-compact-tools"
   ]
