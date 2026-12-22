@@ -8,6 +8,7 @@ Personal Pi extensions, kept in a Git repo so changes can be reviewed, committed
 - `extensions/minimal-footer.ts` — compact directory/model/usage/cost footer.
 - `extensions/claude-skills.ts` — loads `~/.claude/skills` and, for trusted projects, the working directory's `.claude/skills`.
 - `extensions/model-picker.ts` — binds `Option+P` (`Alt+P`) to open the model selector (matching Claude Code). Note: on Windows/WSL, `alt+p` is bound by default to `app.model.cycleBackward`, so unbind or remap `app.model.cycleBackward` in `keybindings.json` to use `Alt+P` for the picker there.
+- `extensions/model-refresh.ts` — live model discovery for custom providers. For each provider listed in `modelRefreshProviders` (agent `settings.json`) or `PI_MODEL_REFRESH_PROVIDERS` (comma-separated), it registers a `refreshModels` hook that merges the endpoint's `/models` response into the `models.json` list when the model picker refreshes catalogs. The endpoint decides which models exist (a configured model it stops serving disappears from the picker), configured metadata is never replaced, and newly discovered models are appended with metadata inferred from the provider (`reasoning` from `compat`, context from `/models`). Per-model `models.json` entries are therefore optional curation, not upkeep: keep one for a model you want as the startup default, since startup model selection happens before any network refresh.
 - `themes/catppuccin-quiet.json` — the package's custom TUI theme.
 
 ## Development

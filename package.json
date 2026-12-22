@@ -11,6 +11,7 @@
       "./extensions/minimal-footer.ts",
       "./extensions/claude-skills.ts",
       "./extensions/model-picker.ts",
+      "./extensions/model-refresh.ts",
       "./node_modules/pi-compact-tools/extensions/compact-tools.ts",
       "./node_modules/@estebanforge/pi-codegraph-enhanced/extensions/codegraph.ts",
       "./node_modules/@narumitw/pi-goal/dist/index.ts"
