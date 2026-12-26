@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { stat } from "node:fs/promises";
 import path from "node:path";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 /** Max wall-clock time for a startup index/init/sync command before we abort it. */
 const StartupTimeoutMs = 5 * 60_000;
@@ -73,7 +73,7 @@ const LockFailureMarker = "could not acquire file lock";
  * fresh, so this is the only gate needed. Fire-and-forget — never blocks
  * session start.
  */
-async function ensureCodeGraphInit(projectPath: string): Promise<void> {
+async function ensureCodeGraphInit(projectPath: string, ctx?: ExtensionContext): Promise<void> {
   let dirExists = false;
   try {
     const info = await stat(path.join(projectPath, CodegraphDir));
@@ -90,9 +90,12 @@ async function ensureCodeGraphInit(projectPath: string): Promise<void> {
   // A lock failure means another process (e.g. a /reload) is initializing —
   // let it win. Any other failure is most likely a missing CLI.
   if (result.stderr.toLowerCase().includes(LockFailureMarker)) return;
-  console.warn(
-    "CodeGraph unavailable. Ensure the codegraph CLI is installed and on PATH (`npm i -g @colbymchenry/codegraph`).",
-  );
+  if (ctx?.hasUI) {
+    ctx.ui.notify(
+      "CodeGraph unavailable. Ensure the codegraph CLI is installed and on PATH (`npm i -g @colbymchenry/codegraph`).",
+      "warning",
+    );
+  }
 }
 
 export default function codegraphExtension(pi: ExtensionAPI): void {
@@ -112,8 +115,8 @@ export default function codegraphExtension(pi: ExtensionAPI): void {
   // Init-only gate: on every session start and /reload, create the index
   // when missing (the MCP server won't do it itself). Existing indexes are
   // kept fresh by the server's file watcher.
-  pi.on("resources_discover", async (event) => {
-    ensureCodeGraphInit(event.cwd).catch(() => {});
+  pi.on("resources_discover", async (event, ctx) => {
+    ensureCodeGraphInit(event.cwd, ctx).catch(() => {});
   });
 
   pi.on("before_agent_start", async (event) => {
