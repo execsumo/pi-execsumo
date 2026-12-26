@@ -292,12 +292,8 @@ export default function codegraphExtension(pi: ExtensionAPI): void {
   });
 
   pi.on("before_agent_start", async (event) => {
-    const guidance = [
-      "CodeGraph is available as the MCP tool mcp__codegraph__codegraph_explore.",
-      "For architecture, flow, where-is-symbol, impact, and codebase navigation questions, use mcp__codegraph__codegraph_explore first, before grep/read.",
-      "If codegraph_explore returns no exact result, try a more specific query before falling back to grep/read; CodeGraph symbol search may miss literal constants or generated names that still exist in source text.",
-      "Only use grep/read after CodeGraph is insufficient or when the user asks for literal text matching.",
-    ].join("\n");
+    const guidance =
+      "Prefer `mcp__codegraph__codegraph_explore` over grep/read for architecture, flow, symbol lookup, impact, and navigation; fall back only if it returns nothing useful (retry with a more specific query first — it may miss literal constants or generated names) or the user asks for literal text matching.";
 
     return {
       systemPrompt: event.systemPrompt ? `${event.systemPrompt}\n\n${guidance}` : guidance,
