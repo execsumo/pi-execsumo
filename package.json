@@ -14,7 +14,9 @@
       "./extensions/codegraph.ts",
       "./extensions/tool-fixes.ts",
       "./node_modules/pi-compact-tools/extensions/compact-tools.ts",
-      "./node_modules/@narumitw/pi-goal/dist/index.ts"
+      "./node_modules/@narumitw/pi-goal/dist/index.ts",
+      "./node_modules/pi-lens/dist/index.js",
+      "./node_modules/pi-lens/extension-build-guard.mjs"
     ],
     "themes": [
       "./themes"
@@ -22,11 +24,13 @@
   },
   "dependencies": {
     "@narumitw/pi-goal": "0.58.4",
-    "pi-compact-tools": "0.18.0"
+    "pi-compact-tools": "0.18.0",
+    "pi-lens": "4.8.0"
   },
   "bundledDependencies": [
     "@narumitw/pi-goal",
-    "pi-compact-tools"
+    "pi-compact-tools",
+    "pi-lens"
   ],
   "peerDependencies": {
     "@earendil-works/pi-ai": "*",
@@ -37,6 +41,7 @@
   },
   "bundleDependencies": [
     "@narumitw/pi-goal",
-    "pi-compact-tools"
+    "pi-compact-tools",
+    "pi-lens"
   ]
 }
