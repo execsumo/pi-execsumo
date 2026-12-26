@@ -20,7 +20,7 @@
     ]
   },
   "dependencies": {
-    "@narumitw/pi-goal": "0.54.8",
+    "@narumitw/pi-goal": "0.58.4",
     "pi-compact-tools": "0.18.0"
   },
   "bundledDependencies": [
