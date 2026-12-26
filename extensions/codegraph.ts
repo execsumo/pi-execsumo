@@ -1,16 +1,13 @@
 import { spawn } from "node:child_process";
 import { stat } from "node:fs/promises";
 import path from "node:path";
-import type { ChildProcess } from "node:child_process";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 /** Max wall-clock time for a startup index/init/sync command before we abort it. */
-export const StartupTimeoutMs = 5 * 60_000;
-/** Short cap for the cheap --version liveness probe. */
-export const VersionProbeTimeoutMs = 10_000;
+const StartupTimeoutMs = 5 * 60_000;
 
 /** Result of a single CLI invocation: stdout + exit code. */
-export interface CodeGraphRunResult {
+interface CodeGraphRunResult {
   stdout: string;
   stderr: string;
   code: number;
@@ -19,57 +16,54 @@ export interface CodeGraphRunResult {
 }
 
 /**
- * Runs a codegraph CLI command in the given project.
- *
- * The AbortSignal fires on timeout; the runner MUST kill its child and resolve
- * (never reject) so the caller can distinguish a timeout from a real failure.
- * Injectable for tests.
+ * Runs `codegraph <args>` in `cwd`, aborting after `timeoutMs`. Always
+ * resolves (never rejects) so callers can distinguish a timeout from a real
+ * failure. Only `status --json` needs stdout; other commands emit progress
+ * we never read, so drop stdout to avoid unbounded buffering.
  */
-export type CodeGraphRunner = (
-  args: string[],
-  cwd: string,
-  signal: AbortSignal,
-) => Promise<CodeGraphRunResult>;
-
-export const defaultCodeGraphRunner: CodeGraphRunner = (args, cwd, signal) =>
-  new Promise((resolve) => {
-    // Only `status --json` needs stdout; everything else (init/index/sync)
-    // emits progress we never read, so drop stdout to avoid unbounded buffering.
+function runCodeGraph(args: string[], cwd: string, timeoutMs: number = StartupTimeoutMs): Promise<CodeGraphRunResult> {
+  return new Promise((resolve) => {
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), timeoutMs);
     const captureStdout = args.includes("--json");
     const stdio: ("pipe" | "ignore")[] = ["ignore", captureStdout ? "pipe" : "ignore", "pipe"];
-    const child = spawnCodeGraphProcess(args, cwd, stdio);
+    const child = spawn("codegraph", args, { cwd, env: process.env, stdio });
     const stdoutChunks: Buffer[] = [];
     const stderrChunks: Buffer[] = [];
     if (child.stdout) child.stdout.on("data", (chunk: Buffer) => stdoutChunks.push(chunk));
     if (child.stderr) child.stderr.on("data", (chunk: Buffer) => stderrChunks.push(chunk));
 
-    const finish = (code: number, timedOut: boolean): void =>
+    const finish = (code: number, timedOut: boolean): void => {
+      clearTimeout(timer);
       resolve({
         stdout: Buffer.concat(stdoutChunks).toString("utf-8"),
         stderr: Buffer.concat(stderrChunks).toString("utf-8"),
         code: timedOut ? -1 : code,
         timedOut,
       });
+    };
 
     const onAbort = (): void => {
       if (!child.killed) child.kill();
     };
-    signal.addEventListener("abort", onAbort, { once: true });
+    ac.signal.addEventListener("abort", onAbort, { once: true });
 
     child.on("error", (err) => {
-      signal.removeEventListener("abort", onAbort);
+      ac.signal.removeEventListener("abort", onAbort);
+      clearTimeout(timer);
       resolve({
         stdout: Buffer.concat(stdoutChunks).toString("utf-8"),
         stderr: String(err),
         code: -1,
-        timedOut: signal.aborted,
+        timedOut: ac.signal.aborted,
       });
     });
     child.on("exit", (code) => {
-      signal.removeEventListener("abort", onAbort);
-      finish(code ?? -1, signal.aborted);
+      ac.signal.removeEventListener("abort", onAbort);
+      finish(code ?? -1, ac.signal.aborted);
     });
   });
+}
 
 const CodegraphDir = ".codegraph";
 const LockFailureMarker = "could not acquire file lock";
@@ -101,39 +95,22 @@ function looksLikeLockFailure(result: CodeGraphRunResult): boolean {
   return result.code !== 0 && result.stderr.toLowerCase().includes(LockFailureMarker);
 }
 
+type CodeGraphAction = "initialized" | "rebuilt" | "synced" | "skipped" | "unavailable" | "busy";
+
 /**
  * Ensures the CodeGraph index for `projectPath` is present and fresh.
  *
  * Branches:
- *  - codegraph not on PATH         → unavailable
  *  - .codegraph/ missing           → `codegraph init -i`
  *  - present, status failed (corrupt/unreadable) → `codegraph index -f`
  *  - present, status timed out OR lock busy      → busy (skip; another process owns the index)
  *  - present, drift detected       → `codegraph sync`
  *  - present, clean                → skipped
  *
- * Throws only on a runner exception; the caller (the hook) swallows it. Never
- * blocks the agent — the watcher inside `codegraph serve --mcp` is the live
- * safety net for in-session edits.
+ * Never blocks the agent — the watcher inside `codegraph serve --mcp` is the
+ * live safety net for in-session edits.
  */
-export async function ensureCodeGraphIndex(
-  projectPath: string,
-  runner: CodeGraphRunner = defaultCodeGraphRunner,
-): Promise<CodeGraphStartupAction> {
-  // Fail-safe: bail out cheaply if the codegraph CLI isn't installed, so we
-  // never report a false "initialized" from a spawn ENOENT, and don't waste a
-  // long timeout window on every startup in an environment without it.
-  const probe = await runWithTimeout(
-    runner,
-    ["--version"],
-    projectPath,
-    "version",
-    VersionProbeTimeoutMs,
-  );
-  if (probe.code !== 0) {
-    return { action: "unavailable", projectPath };
-  }
-
+async function ensureCodeGraphIndex(projectPath: string): Promise<CodeGraphAction> {
   const codegraphPath = path.join(projectPath, CodegraphDir);
   let dirExists = false;
   try {
@@ -144,51 +121,38 @@ export async function ensureCodeGraphIndex(
   }
 
   if (!dirExists) {
-    const initResult = await runWithTimeout(runner, ["init", "-i"], projectPath, "init");
+    const initResult = await runCodeGraph(["init", "-i"], projectPath);
     // init racing another process (e.g. a /reload) loses the lock — let that one win.
-    if (looksLikeLockFailure(initResult)) return { action: "busy", projectPath };
-    return { action: initResult.code === 0 ? "initialized" : "unavailable", projectPath };
+    if (looksLikeLockFailure(initResult)) return "busy";
+    return initResult.code === 0 ? "initialized" : "unavailable";
   }
 
-  const statusResult = await runWithTimeout(
-    runner,
-    ["status", "--json"],
-    projectPath,
-    "status",
-  );
+  const statusResult = await runCodeGraph(["status", "--json"], projectPath);
 
   // A timed-out or lock-busy status does NOT mean corruption: treat it as "another
   // process owns the index right now" and skip. A forced reindex in response to a
   // slow status is the most expensive possible reaction to a transient condition.
   if (statusResult.timedOut || looksLikeLockFailure(statusResult)) {
-    return { action: "busy", projectPath };
+    return "busy";
   }
 
   const status = parseStatusJson(statusResult.stdout);
   const statusFailed = statusResult.code !== 0 || status === undefined || status.initialized === false;
 
   if (statusFailed) {
-    const rebuild = await runWithTimeout(runner, ["index", "-f", "-q"], projectPath, "index");
-    if (looksLikeLockFailure(rebuild)) return { action: "busy", projectPath };
-    return { action: "rebuilt", projectPath };
+    const rebuild = await runCodeGraph(["index", "-f", "-q"], projectPath);
+    if (looksLikeLockFailure(rebuild)) return "busy";
+    return "rebuilt";
   }
 
   if (pendingChangesTotal(status) > 0) {
-    const sync = await runWithTimeout(runner, ["sync", "-q"], projectPath, "sync");
-    if (looksLikeLockFailure(sync)) return { action: "busy", projectPath };
-    return { action: "synced", projectPath };
+    const sync = await runCodeGraph(["sync", "-q"], projectPath);
+    if (looksLikeLockFailure(sync)) return "busy";
+    return "synced";
   }
 
-  return { action: "skipped", projectPath };
+  return "skipped";
 }
-
-export type CodeGraphStartupAction =
-  | { action: "initialized"; projectPath: string }
-  | { action: "rebuilt"; projectPath: string }
-  | { action: "synced"; projectPath: string }
-  | { action: "skipped"; projectPath: string }
-  | { action: "unavailable"; projectPath: string }
-  | { action: "busy"; projectPath: string };
 
 /**
  * Dedups overlapping ensureCodeGraphIndex calls against the same project within
@@ -197,58 +161,26 @@ export type CodeGraphStartupAction =
  * covers a rapid double-fire within a single session — cross-reload overlap is
  * backstopped by codegraph's own .lock file (handled as the `busy` action).
  */
-const inFlight = new Map<string, Promise<CodeGraphStartupAction>>();
+const inFlight = new Map<string, Promise<CodeGraphAction>>();
 
-export function ensureCodeGraphIndexOnce(
-  projectPath: string,
-  runner: CodeGraphRunner = defaultCodeGraphRunner,
-): Promise<CodeGraphStartupAction> {
+function ensureCodeGraphIndexOnce(projectPath: string): Promise<CodeGraphAction> {
   const existing = inFlight.get(projectPath);
   if (existing) return existing;
-  const p = ensureCodeGraphIndex(projectPath, runner).finally(() => {
+  const p = ensureCodeGraphIndex(projectPath).finally(() => {
     if (inFlight.get(projectPath) === p) inFlight.delete(projectPath);
   });
   inFlight.set(projectPath, p);
   return p;
 }
 
-async function runWithTimeout(
-  runner: CodeGraphRunner,
-  args: string[],
-  cwd: string,
-  label: string,
-  timeoutMs: number = StartupTimeoutMs,
-): Promise<CodeGraphRunResult> {
-  const ac = new AbortController();
-  const timer = setTimeout(() => ac.abort(), timeoutMs);
-  try {
-    return await runner(args, cwd, ac.signal);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-
-/**
- * Spawns `codegraph <args>` in `cwd`. Plain spawn — the codegraph CLI is a
- * direct executable on PATH.
- */
-function spawnCodeGraphProcess(
-  args: string[],
-  cwd: string,
-  stdio: ("pipe" | "ignore")[] = ["pipe", "pipe", "pipe"],
-): ChildProcess {
-  return spawn("codegraph", args, { cwd, env: process.env, stdio });
-}
-
-function reportStartupAction(result: CodeGraphStartupAction, ctx: ExtensionContext): void {
+function reportStartupAction(action: CodeGraphAction, ctx: ExtensionContext): void {
   if (!ctx.hasUI) return;
   const ui = ctx.ui;
-  switch (result.action) {
+  switch (action) {
     case "initialized":
     case "rebuilt":
     case "synced":
-      ui.setStatus("codegraph", `🔍 CodeGraph: ${result.action}`);
+      ui.setStatus("codegraph", `🔍 CodeGraph: ${action}`);
       break;
     case "busy":
       ui.setStatus("codegraph", "🔍 CodeGraph: index busy (run `codegraph unlock` if stuck)");
@@ -287,7 +219,7 @@ export default function codegraphExtension(pi: ExtensionAPI): void {
   // watcher inside `codegraph serve --mcp` is the live safety net.
   pi.on("resources_discover", async (event, ctx) => {
     ensureCodeGraphIndexOnce(event.cwd)
-      .then((result) => reportStartupAction(result, ctx))
+      .then((action) => reportStartupAction(action, ctx))
       .catch(() => {});
   });
 
