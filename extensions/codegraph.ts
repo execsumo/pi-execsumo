@@ -4,9 +4,6 @@ import path from "node:path";
 import type { ChildProcess } from "node:child_process";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
-/** Records the most recent index action (startup gate or manual command). */
-let lastIndexAction: CodeGraphIndexAction | undefined;
-
 /** Max wall-clock time for a startup index/init/sync command before we abort it. */
 export const StartupTimeoutMs = 5 * 60_000;
 /** Short cap for the cheap --version liveness probe. */
@@ -194,15 +191,6 @@ export type CodeGraphStartupAction =
   | { action: "busy"; projectPath: string };
 
 /**
- * A recorded index action, tagged with whether it came from the startup gate
- * or a manual `/codegraph init` / `/codegraph sync`. The display uses `source`
- * to avoid a manual command silently overwriting the startup record.
- */
-export type CodeGraphIndexAction = CodeGraphStartupAction & {
-  source: "startup" | "manual";
-};
-
-/**
  * Dedups overlapping ensureCodeGraphIndex calls against the same project within
  * one module instance. pi re-imports the extension module on /reload
  * (`createJiti({ moduleCache: false })` in the loader), so this guard only
@@ -254,7 +242,6 @@ function spawnCodeGraphProcess(
 }
 
 function reportStartupAction(result: CodeGraphStartupAction, ctx: ExtensionContext): void {
-  lastIndexAction = { ...result, source: "startup" };
   if (!ctx.hasUI) return;
   const ui = ctx.ui;
   switch (result.action) {
@@ -280,69 +267,6 @@ function reportStartupAction(result: CodeGraphStartupAction, ctx: ExtensionConte
   }
 }
 
-/**
- * `/codegraph init` — runs the auto-managed index gate on demand in `cwd`.
- * Fire-and-forget; notifies the outcome.
- */
-export function runManualInit(ctx: ExtensionContext): void {
-  const projectPath = ctx.cwd ?? process.cwd();
-  const ui = ctx.hasUI ? ctx.ui : undefined;
-  // A TUI glitch must never reject this fire-and-forget chain.
-  const safe = (fn: () => void): void => {
-    try {
-      fn();
-    } catch {
-      /* swallow */
-    }
-  };
-
-  // Status-bar-only start signal: persists as the in-flight indicator without
-  // adding a toast (the completion toast closes the loop). Skipped entirely in
-  // headless/print mode, where ctx.hasUI is false.
-  if (ui) safe(() => ui.setStatus("codegraph", "🔍 CodeGraph: indexing…"));
-
-  ensureCodeGraphIndexOnce(projectPath)
-    .then((result) => {
-      lastIndexAction = { ...result, source: "manual" };
-      if (!ui) return;
-      safe(() => {
-        switch (result.action) {
-          case "initialized":
-          case "rebuilt":
-          case "synced":
-            ui.setStatus("codegraph", `🔍 CodeGraph: ${result.action}`);
-            ui.notify(`CodeGraph: ${result.action} (${projectPath})`, "info");
-            break;
-          case "busy":
-            ui.setStatus("codegraph", "🔍 CodeGraph: index busy (run `codegraph unlock` if stuck)");
-            ui.notify(`CodeGraph: busy (${projectPath})`, "info");
-            break;
-          case "unavailable":
-            // Manual init is the explicit path: surface the install hint, not
-            // a terse "unavailable". Mirrors reportStartupAction.
-            ui.setStatus("codegraph", undefined);
-            ui.notify(
-              "CodeGraph unavailable; init aborted. Install the codegraph CLI and ensure it's on PATH (`npm i -g @colbymchenry/codegraph`).",
-              "warning",
-            );
-            break;
-          default: // skipped — already up to date
-            ui.setStatus("codegraph", undefined);
-            ui.notify(`CodeGraph: already up to date (${projectPath})`, "info");
-        }
-      });
-    })
-    .catch(() => {
-      // Never leave a stale "indexing…" status after a silent failure, and
-      // never re-throw out of .catch (would be an unhandled rejection).
-      if (!ui) return;
-      safe(() => {
-        ui.setStatus("codegraph", undefined);
-        ui.notify("CodeGraph: init failed", "error");
-      });
-    });
-}
-
 export default function codegraphExtension(pi: ExtensionAPI): void {
   // Register CodeGraph's MCP server with Pi's built-in MCP support. The
   // server exposes a single tool, `codegraph_explore`, which Pi surfaces as
@@ -365,27 +289,6 @@ export default function codegraphExtension(pi: ExtensionAPI): void {
     ensureCodeGraphIndexOnce(event.cwd)
       .then((result) => reportStartupAction(result, ctx))
       .catch(() => {});
-  });
-
-  // /codegraph init — run the auto-managed index gate NOW in the current
-  // project. Fire-and-forget, with a notify of the outcome so the user knows
-  // what happened.
-  pi.registerCommand("codegraph", {
-    description: "CodeGraph: index this folder now. Usage: /codegraph init",
-    getArgumentCompletions: (prefix: string) => {
-      const trimmed = prefix.trim();
-      if (trimmed === "" || trimmed.startsWith("i")) {
-        return [{ value: "init", label: "init" }];
-      }
-      return null;
-    },
-    handler: async (args, ctx) => {
-      if (args.trim() === "init") {
-        runManualInit(ctx);
-        return;
-      }
-      ctx.ui.notify("Usage: /codegraph init", "info");
-    },
   });
 
   pi.on("before_agent_start", async (event) => {
