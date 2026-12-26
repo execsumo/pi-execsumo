@@ -12,6 +12,7 @@
       "./extensions/model-picker.ts",
       "./extensions/model-refresh.ts",
       "./extensions/codegraph.ts",
+      "./extensions/tool-fixes.ts",
       "./node_modules/pi-compact-tools/extensions/compact-tools.ts",
       "./node_modules/@narumitw/pi-goal/dist/index.ts"
     ],
